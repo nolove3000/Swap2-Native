@@ -109,7 +109,7 @@ final class Native {
     /** "<cap> <rates> <game fps>": the cap in effect, a bit per cap this game can hold (the host's bits: 15, 20, 30, 40, 45, 60), the game's frame rate now; "-1 0 0" without a cap in the host. rates 0: the game picks its own frame rate */
     static native String fpsCapStatus();
 
-    /** The readiness check's Vulkan facts ("key=value" lines, nxhost_vk_readiness) on the driver env names (DM_VK_DRIVER / DM_VK_HOOKDIR; the other keys are not set);
+    /** The readiness check's Vulkan facts ("key=value" lines, nxhost_vk_readiness) on the selected driver and guest-memory probe options;
      *  null when this host has no such entry point. Before start: the driver is opened once per process, and the host's replay gets the same one */
     static native String readiness(String[] env);
 

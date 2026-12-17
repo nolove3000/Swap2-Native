@@ -228,14 +228,20 @@ final class Readiness {
         return new Check("Status on Android", Status.INFO, status, null, null, t, null);
     }
 
-    /** Of a game's environment (KEY=VALUE, in start's order), the lines that pick its GPU driver and what its loader reads (vka_driver.c): what the readiness facts must be read on */
+    /** Of a game's environment (KEY=VALUE, in start's order), the keys the driver loader and guest-memory probes read. */
     static String[] driverEnv(List<String> env) {
         List<String> out = new ArrayList<>();
         // (the check opens the driver once for the process, so whatever the driver loader reads must be here: DM_QGL writes its settings file under DM_TEMP. So must the
         // driver's own keys: Mesa reads TU_DEBUG and the like once, at the process's first instance, which is this check's; before 2026-12-04 a game's TU_DEBUG=nolrz
         // reached the game's environment and was ignored)
-        for (String kv : env) if (kv.startsWith("DM_VK_DRIVER=") || kv.startsWith("DM_VK_HOOKDIR=") || kv.startsWith("DM_QGL=") || kv.startsWith("DM_TEMP=") || driverKey(kv)) out.add(kv);
+        for (String kv : env) if (kv.startsWith("DM_VK_DRIVER=") || kv.startsWith("DM_VK_HOOKDIR=") || kv.startsWith("DM_QGL=")
+                || kv.startsWith("DM_TEMP=") || driverKey(kv) || backingKey(kv)) out.add(kv);
         return out.toArray(new String[0]);
+    }
+    /** A memory probe option that must agree with the play process (readiness_backing_env.h). */
+    private static boolean backingKey(String kv) {
+        return kv.startsWith("DM_VK_PLACED_PROBE=") || kv.startsWith("DM_VK_FD_ALIAS=")
+                || kv.startsWith("DM_VK_AHB_ALIAS=") || kv.startsWith("DM_VK_AHB_CPU=");
     }
     /** a key a Mesa driver (Turnip) reads itself, once per process (nxlaunch.c readiness sets the same) */
     static boolean driverKey(String kv) { return kv.startsWith("TU_") || kv.startsWith("FD_") || kv.startsWith("IR3_") || kv.startsWith("MESA_"); }

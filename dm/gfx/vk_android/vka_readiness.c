@@ -49,8 +49,8 @@ static const struct { const char *name; VkFormat f; } k_sparse_fmt[] = {
 // one placed map of a 64 KiB host-visible allocation at a reserved address through vkMapMemory2 (core 1.4 name). 1 when it lands there and reads back
 // ahb_ext: the hardware buffer alias (vka_ahb_alias.h) is probed too when neither of the others works. memory.fdAlias=1 stands for either alias (the launcher asks for
 // guest-address memory, not for one way to it); memory.ahbAlias and memory.ahbAliasProbe say which and why
-static int placed_unadvertised(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int ahb_ext, outbuf *o, int *fd_alias) {
-    const char *e = getenv("DM_VK_PLACED_PROBE"); int try_placed = !e || strcmp(e, "0");
+static int placed_unadvertised(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int ahb_ext, int legacy_placed_driver, outbuf *o, int *fd_alias) {
+    const char *e = getenv("DM_VK_PLACED_PROBE"); int try_placed = legacy_placed_driver && (!e || strcmp(e, "0"));
 #define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
     I(vkCreateDevice) I(vkGetDeviceProcAddr) I(vkGetPhysicalDeviceMemoryProperties)
     I(vkGetPhysicalDeviceFeatures2)
@@ -170,10 +170,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         }
     put(&o, "ext.count=%u\n", nde);
     free(de);
-    // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
-    int fd_alias = 0, placed_hidden = !placed && placed_unadvertised(gipa, inst, pd, map2_ext, fd_ext, ahb_ext && qff_ext, &o, &fd_alias);
-    if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
-
+    int legacy_placed_driver = 0;
     // Driver identity (1.2 core) and the 1.1 / 1.3 properties the requirements may name
     if (v12 && vkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
@@ -182,6 +179,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         VkPhysicalDeviceDriverProperties pdr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, .pNext = mesh ? (void *)&pms : (void *)&p11};
         VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr};
         vkGetPhysicalDeviceProperties2(pd, &p2);
+        legacy_placed_driver = pdr.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
         put(&o, "driver.id=%d\n", (int)pdr.driverID);
         put_str(&o, "driver.name", pdr.driverName); put_str(&o, "driver.info", pdr.driverInfo);
         put(&o, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
@@ -189,6 +187,10 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         if (v13) put(&o, "limit.minSubgroupSize=%u\nlimit.maxSubgroupSize=%u\n", p13.minSubgroupSize, p13.maxSubgroupSize);
         if (mesh) put(&o, "limit.maxMeshSharedMemorySize=%u\nlimit.maxTaskSharedMemorySize=%u\n", pms.maxMeshSharedMemorySize, pms.maxTaskSharedMemorySize);
     }
+    // Only Qualcomm's legacy probe may supply an unadvertised placed-map result; other drivers still get the verified FD/AHB alternatives.
+    int fd_alias = 0, placed_hidden = !placed && placed_unadvertised(gipa, inst, pd, map2_ext, fd_ext, ahb_ext && qff_ext, legacy_placed_driver, &o, &fd_alias);
+    if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+
     const VkPhysicalDeviceLimits *L = &p.limits;
     put(&o, "limit.maxComputeSharedMemorySize=%u\nlimit.maxImageDimension2D=%u\nlimit.maxImageArrayLayers=%u\nlimit.maxStorageBufferRange=%u\n"
             "limit.maxPerStageDescriptorSampledImages=%u\nlimit.maxPerStageDescriptorStorageImages=%u\nlimit.maxBoundDescriptorSets=%u\nlimit.maxMemoryAllocationCount=%u\n"

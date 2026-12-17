@@ -93,6 +93,17 @@ public final class ReadinessJvmTest {
         de = Readiness.driverEnv(List.of("DM_TEMP=/t", "DM_SAVE=/x", "DM_QGL=rendermode=1", "DM_LSFG=0"));
         check(de.length == 2 && de[0].equals("DM_TEMP=/t") && de[1].equals("DM_QGL=rendermode=1"), "driverEnv keeps what the driver loader reads (DM_QGL and its DM_TEMP)");
 
+        // The tested hardware-buffer path may replace placed maps, but a missing or failed alias is not a pass.
+        Map<String, String> alias = Readiness.merge(all.replace("ext.VK_EXT_map_memory_placed=1\nfeature.memoryMapPlaced=1\n", "")
+                + "memory.fdAlias=1\nmemory.ahbAlias=1\n", 14.66, 37);
+        check(!Readiness.any(Readiness.evaluate(alias, List.of()), Readiness.Status.FAIL), "tested AHB fallback passes");
+        alias.put("memory.fdAlias", "0");
+        check(Readiness.any(Readiness.evaluate(alias, List.of()), Readiness.Status.FAIL), "a failed alias does not hide missing placed memory");
+        de = Readiness.driverEnv(List.of("DM_VK_PLACED_PROBE=0", "DM_VK_FD_ALIAS=0", "DM_VK_AHB_ALIAS=1", "DM_VK_AHB_CPU=often",
+                "DM_VK_AHB_CPU_DEBUG=1", "DM_VK_AHB_CPU=rarely", "DM_VK_AHB_CPU"));
+        check(List.of(de).equals(List.of("DM_VK_PLACED_PROBE=0", "DM_VK_FD_ALIAS=0", "DM_VK_AHB_ALIAS=1",
+                "DM_VK_AHB_CPU=often", "DM_VK_AHB_CPU=rarely")), "readiness only gets exact probe keys, with the last assignment winning");
+
         // The report: header, GPU, the checks, every fact
         String rep = Readiness.report("head", f, Readiness.evaluate(f, game));
         check(rep.startsWith("head\nGPU: Test GPU") && rep.contains("[FAIL] Compute shared memory") && rep.contains("-- facts --\n") && rep.contains("limit.maxComputeSharedMemorySize=32768"), "report");

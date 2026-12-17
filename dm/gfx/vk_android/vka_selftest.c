@@ -132,6 +132,11 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         static const unsigned count_values[4] = {0, 1, 3, 5};
         unsigned ct_count = ct ? count_values[ci & 3] : 0, ct_slot = ct ? ci & 1 : 0;
         float c[4]; hue(f / 360.0, c);   // round the hues every 6 s at 60 Hz
+        // Pick the RGBA8 bytes first and clear to their normalized values. In particular f=2
+        // and f=10 otherwise sit on a half-step and the CPU's tie-break can disagree with
+        // the GPU on untouched texels. Keep all draw and readback comparisons exact.
+        const uint32_t clear_rgba8 = rgba8(c);
+        for (int i = 0; i < 4; i++) c[i] = (float)((clear_rgba8 >> (8 * i)) & 0xffu) / 255.0f;
         float wsq[4] = {1, 1, 1, 1};
         if (fences[f & 3]) mtl_wait(fences[f & 3], 2000000000ull);   // the uniform slot this frame writes is free again
         float a = (float)(f * 2 * M_PI / 360.0), u[8] = {cosf(a), sinf(a), 0, 0, 0.5f * 720 / 1280, 0.5f, 0, 0};   // a turn every 6 s, the aspect kept
@@ -212,7 +217,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         if (f == 0) {
             int ok = mtl_wait(fence, 2000000000ull);
             uint32_t a_, b_, t_, h_; memcpy(&a_, rb, 4); memcpy(&b_, rb + 16, 4); memcpy(&t_, rb + 32, 4); memcpy(&h_, rb + 48, 4);
-            uint32_t want = rgba8(c), white = 0xffffffffu, magenta = rgba8(TINT);
+            uint32_t want = clear_rgba8, white = 0xffffffffu, magenta = rgba8(TINT);
             uint64_t nd, ns, nc; vka_draw_stats(&nd, &ns, &nc, NULL);
             VLOG("selftest: fence %llu %s; texel (1200,650) %08x (want %08x), texel (100,100) %08x (want %08x), event %u (want 1)",
                  (unsigned long long)fence, ok ? "done" : "TIMED OUT", a_, want, b_, white, *ev);
@@ -227,7 +232,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
             int ok = mtl_wait(fence, 2000000000ull), failed = !ok;
             for (unsigned j = 0; j < 3; j++) {
                 uint32_t pixel; memcpy(&pixel, rb + 64 + 16 * j, 4);
-                uint32_t want = j < ct_count ? rgba8(TINT) : rgba8(c);
+                uint32_t want = j < ct_count ? rgba8(TINT) : clear_rgba8;
                 failed |= pixel != want;
             }
             VLOG("selftest: indirect-count %s count %u max 3 stride %u counter %u: %s",

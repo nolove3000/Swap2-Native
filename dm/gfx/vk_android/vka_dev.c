@@ -456,8 +456,10 @@ static int init_once(void) {
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
     // The device's allocator: with DM_VK_HOSTMEM_ARENA (default 1 on Qualcomm's driver) the driver's blocks of 64 KiB to 1 MiB come from one reserved range, one memory map, instead of
     // a map each with guard maps (long Ocarina of Time sessions reached vm.max_map_count; Banana Native 1343d316, MIT)
+    int legacy_placed_driver = 0;
     { VkPhysicalDeviceDriverProperties dpa = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES}; VkPhysicalDeviceProperties2 ppa = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &dpa};
       vk.vkGetPhysicalDeviceProperties2(V.pd, &ppa);
+      legacy_placed_driver = dpa.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
       const VkAllocationCallbacks *vka_hostmem_device_callbacks(int driver_id);
       if ((r = vk.vkCreateDevice(V.pd, &dci, vka_hostmem_device_callbacks((int)dpa.driverID), &V.dev))) { VRED("vkCreateDevice %d", r); return 0; } }
     if (g_am) VLOG("GPU address ranges: %s (DM_VK_ADDR_REPORT=0 off)", x_abr && fabr.reportAddressBinding ? "the driver reports its binds; a GPU page fault names what holds its address or held it"
@@ -504,8 +506,10 @@ static int init_once(void) {
     if (auto_alias) { V.placed = V.placed_range = V.unmap_reserve = 0; force_fd = 1; }   // (force_fd: the exported alias is tried, and the unadvertised placed map only as the fallback below)
     // A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is
     // not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the
-    // extension (whole allocations only, no unmap-reserve). DM_VK_PLACED_PROBE=0 turns the try off
-    if (!V.placed && !force_fd && !force_ahb && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) {
+    // extension (whole allocations only, no unmap-reserve). Keep that legacy probe on Qualcomm's proprietary driver. In particular, do not submit a
+    // placed-map request to Mali when it does not advertise the feature; its verified hardware-buffer alias can be used instead.
+    // DM_VK_PLACED_PROBE=0 turns off the legacy Qualcomm try.
+    if (legacy_placed_driver && !V.placed && !force_fd && !force_ahb && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) {
         const char *e = getenv("DM_VK_PLACED_PROBE");
         if (!e || strcmp(e, "0")) V.placed = vka_placed_probe();
     }
@@ -522,7 +526,7 @@ static int init_once(void) {
     } else if (!V.placed && !V.fd_alias) vka_mem_backing_note(!x_ahb ? "the driver lacks VK_ANDROID_external_memory_android_hardware_buffer or VK_EXT_queue_family_foreign" : "off (DM_VK_AHB_ALIAS=0)");
     if (auto_alias && !V.fd_alias) {   // (no alias on this driver: placed maps are better than no GPU memory at all)
         if (keep_placed) { V.placed = keep_placed; V.placed_range = keep_range; V.unmap_reserve = keep_reserve; }
-        else if (vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) { const char *e = getenv("DM_VK_PLACED_PROBE"); if (!e || strcmp(e, "0")) V.placed = vka_placed_probe(); }
+        else if (legacy_placed_driver && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) { const char *e = getenv("DM_VK_PLACED_PROBE"); if (!e || strcmp(e, "0")) V.placed = vka_placed_probe(); }
         if (V.placed) { VLOG("guest memory: this driver has no alias to take in place of its placed maps: placed maps this run"); vka_mem_backing_note(""); }
     }
     vka_placed_unused = keep_placed && !V.placed;

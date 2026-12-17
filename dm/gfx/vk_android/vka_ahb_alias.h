@@ -30,14 +30,16 @@ typedef struct {
     PFN_vkCreateBuffer create_buffer; PFN_vkDestroyBuffer destroy_buffer; PFN_vkGetBufferMemoryRequirements buffer_reqs; PFN_vkBindBufferMemory bind;
     PFN_vkAllocateMemory alloc; PFN_vkFreeMemory free_; PFN_vkMapMemory map; PFN_vkUnmapMemory unmap;
     PFN_vkCreateCommandPool create_pool; PFN_vkDestroyCommandPool destroy_pool; PFN_vkAllocateCommandBuffers alloc_cb;
-    PFN_vkBeginCommandBuffer begin; PFN_vkEndCommandBuffer end; PFN_vkCmdCopyBuffer copy; PFN_vkGetDeviceQueue get_queue; PFN_vkQueueSubmit submit; PFN_vkQueueWaitIdle wait_idle;
+    PFN_vkBeginCommandBuffer begin; PFN_vkEndCommandBuffer end; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier barrier;
+    PFN_vkGetDeviceQueue get_queue; PFN_vkQueueSubmit submit; PFN_vkQueueWaitIdle wait_idle;
 } vka_ahb_fns;
 static int vka_ahb_load(PFN_vkGetDeviceProcAddr gdpa, VkDevice dev, vka_ahb_fns *f) {
 #define L(m, name) if (!(f->m = (PFN_##name)gdpa(dev, #name))) return 0;
     L(props, vkGetAndroidHardwareBufferPropertiesANDROID) L(create_buffer, vkCreateBuffer) L(destroy_buffer, vkDestroyBuffer) L(buffer_reqs, vkGetBufferMemoryRequirements) L(bind, vkBindBufferMemory)
     L(alloc, vkAllocateMemory) L(free_, vkFreeMemory) L(map, vkMapMemory) L(unmap, vkUnmapMemory)
     L(create_pool, vkCreateCommandPool) L(destroy_pool, vkDestroyCommandPool) L(alloc_cb, vkAllocateCommandBuffers)
-    L(begin, vkBeginCommandBuffer) L(end, vkEndCommandBuffer) L(copy, vkCmdCopyBuffer) L(get_queue, vkGetDeviceQueue) L(submit, vkQueueSubmit) L(wait_idle, vkQueueWaitIdle)
+    L(begin, vkBeginCommandBuffer) L(end, vkEndCommandBuffer) L(copy, vkCmdCopyBuffer) L(barrier, vkCmdPipelineBarrier)
+    L(get_queue, vkGetDeviceQueue) L(submit, vkQueueSubmit) L(wait_idle, vkQueueWaitIdle)
 #undef L
     return 1;
 }
@@ -182,6 +184,10 @@ static int vka_ahb_probe1(const vka_ahb_fns *fp, PFN_vkGetPhysicalDeviceExternal
         VkBufferCopy c = {0, 0, N}; VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
         if (f.begin(cb, &bg)) { snprintf(why, whyn, "the GPU check could not record"); goto done; }
         f.copy(cb, to_gpu ? m.buf : pb, to_gpu ? pb : m.buf, 1, &c);
+        // Waiting for the queue only completes execution. Make the copy's writes visible to the host before checking either mapping.
+        // This is not DMA-BUF cache maintenance; an alias that still reads stale data must fail the probe.
+        VkMemoryBarrier host = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+        f.barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, NULL, 0, NULL);
         VkResult r = f.end(cb); if (!r) r = f.submit(q, 1, &si, VK_NULL_HANDLE); if (!r) r = f.wait_idle(q);
         if (r) { snprintf(why, whyn, "the GPU check's copy failed (%d)", r); goto done; }
         for (size_t i = 0; i < W; i++) if (dst[i] != ((uint32_t)i * 2654435761u ^ key)) {
